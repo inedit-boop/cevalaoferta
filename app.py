@@ -6,6 +6,8 @@ import uvicorn
 app = FastAPI()
 SERPER_API_KEY = "b54cb5ddb18f932263fb11b48c9dc75ad030711c"
 
+SITEURI_EXCLUSE = ["olx", "publi24", "okazii", "lajumate", "facebook", "instagram"]
+
 def curata_pret(text):
     curat = re.sub(r'[^\d,.]', '', str(text))
     if ',' in curat and '.' in curat: curat = curat.replace('.', '').replace(',', '.')
@@ -15,12 +17,15 @@ def curata_pret(text):
 
 def curata_link(link, magazin, titlu):
     link = str(link or "").strip()
-    if "url=" in link:
+    # Extragem URL-ul real din link-urile de tracking Google (/url?q=... sau ?url=...)
+    if "google." in link and ("url=" in link or "q=" in link):
         parsed = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
-        if "url" in parsed and parsed["url"][0].startswith("http"):
-            return parsed["url"][0]
+        for param in ("url", "q"):
+            if param in parsed and parsed[param][0].startswith("http") and "google." not in parsed[param][0]:
+                return parsed[param][0]
     if link.startswith("http") and "google." not in link:
         return link
+    # Fallback curat fara ecran de redirectionare Google
     q_prod = urllib.parse.quote(f"{magazin} {titlu}")
     return "https" + "://www.google.ro/search?q=" + q_prod
 
@@ -40,7 +45,7 @@ async def privacy():
 @app.get("/api/cauta")
 async def api_cauta(q: str):
     url = "https" + "://" + "google.serper.dev" + "/shopping"
-    payload = {"q": q, "gl": "ro", "hl": "ro", "num": 20}
+    payload = {"q": q, "gl": "ro", "hl": "ro", "num": 30}
     headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
     rezultate = []
     try:
@@ -48,8 +53,11 @@ async def api_cauta(q: str):
             r = await client.post(url, json=payload, headers=headers, timeout=10.0)
             data = r.json()
             for item in data.get("shopping", []):
-                pret = curata_pret(item.get("price", "0"))
                 magazin = item.get("source", "Magazin")
+                # Ignoram site-urile de anunturi SH
+                if any(ex in magazin.lower() for ex in SITEURI_EXCLUSE):
+                    continue
+                pret = curata_pret(item.get("price", "0"))
                 titlu = item.get("title", "")
                 link_brut = item.get("link") or item.get("productLink") or ""
                 if pret > 0:
