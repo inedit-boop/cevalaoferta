@@ -1,4 +1,4 @@
-import re, httpx
+import re, httpx, urllib.parse
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, FileResponse
 import uvicorn
@@ -12,6 +12,18 @@ def curata_pret(text):
     elif ',' in curat: curat = curat.replace(',', '.')
     try: return float(curat)
     except: return 0.0
+
+def curata_link(link, magazin, titlu):
+    # Daca link-ul contine o redirectionare Google (?url=https://...), extragem adresa reala
+    if "url=" in link:
+        parsed = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
+        if "url" in parsed:
+            return parsed["url"][0]
+    # Daca e link intern https://google.com, trimitem cautarea directa pe magazinul respectiv
+    if "google.com" in link or not link.startswith("http"):
+        q_prod = urllib.parse.quote(f"{magazin} {titlu}")
+        return "https" + "://www.google.ro/search?btnI=I&q=" + q_prod
+    return link
 
 @app.get("/")
 async def home(): return FileResponse("index.html")
@@ -38,12 +50,15 @@ async def api_cauta(q: str):
             data = r.json()
             for item in data.get("shopping", []):
                 pret = curata_pret(item.get("price", "0"))
+                magazin = item.get("source", "Magazin")
+                titlu = item.get("title", "")
+                link_brut = item.get("link", "")
                 if pret > 0:
                     rezultate.append({
-                        "magazin": item.get("source", "Magazin"),
-                        "titlu": item.get("title", ""),
+                        "magazin": magazin,
+                        "titlu": titlu,
                         "pret": pret,
-                        "link": item.get("link", "")
+                        "link": curata_link(link_brut, magazin, titlu)
                     })
     except Exception as e:
         return [{"magazin": "EROARE", "titlu": str(e), "pret": 0.0, "link": "#"}]
