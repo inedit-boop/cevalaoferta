@@ -7,6 +7,11 @@ app = FastAPI()
 SERPER_API_KEY = "b54cb5ddb18f932263fb11b48c9dc75ad030711c"
 
 SITEURI_EXCLUSE = ["olx", "publi24", "okazii", "lajumate", "facebook", "instagram"]
+ACCESORII_EXCLUSE = [
+    "husa", "husă", "folie", "carcasa", "carcasă", "cablu", "incarcator", 
+    "încărcător", "adaptor", "suport", "curea", "capac", "sticla", "sticlă",
+    "protectie", "protecție", "geam", "baterie externa", "acumulator", "casti", "căști"
+]
 
 def curata_pret(text):
     curat = re.sub(r'[^\d,.]', '', str(text))
@@ -17,7 +22,6 @@ def curata_pret(text):
 
 def curata_link(link, magazin, titlu):
     link = str(link or "").strip()
-    # Extragem URL-ul real din link-urile de tracking Google (/url?q=... sau ?url=...)
     if "google." in link and ("url=" in link or "q=" in link):
         parsed = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
         for param in ("url", "q"):
@@ -25,7 +29,6 @@ def curata_link(link, magazin, titlu):
                 return parsed[param][0]
     if link.startswith("http") and "google." not in link:
         return link
-    # Fallback curat fara ecran de redirectionare Google
     q_prod = urllib.parse.quote(f"{magazin} {titlu}")
     return "https" + "://www.google.ro/search?q=" + q_prod
 
@@ -45,31 +48,49 @@ async def privacy():
 @app.get("/api/cauta")
 async def api_cauta(q: str):
     url = "https" + "://" + "google.serper.dev" + "/shopping"
-    payload = {"q": q, "gl": "ro", "hl": "ro", "num": 30}
+    # Cerem 40 de rezultate ca sa avem destule telefoane dupa filtrarea huselor
+    payload = {"q": q, "gl": "ro", "hl": "ro", "num": 40}
     headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
-    rezultate = []
+    brut = []
+    q_lower = q.lower()
+    # Verificam daca utilizatorul chiar a cautat o husa/accesoriu
+    cauta_accesoriu = any(acc in q_lower for acc in ACCESORII_EXCLUSE)
+
     try:
         async with httpx.AsyncClient() as client:
             r = await client.post(url, json=payload, headers=headers, timeout=10.0)
             data = r.json()
             for item in data.get("shopping", []):
                 magazin = item.get("source", "Magazin")
-                # Ignoram site-urile de anunturi SH
+                titlu = item.get("title", "")
+                titlu_lower = titlu.lower()
+
                 if any(ex in magazin.lower() for ex in SITEURI_EXCLUSE):
                     continue
+                # Excludem husele/accesoriile daca userul nu le-a cerut explicit
+                if not cauta_accesoriu and any(acc in titlu_lower for acc in ACCESORII_EXCLUSE):
+                    continue
+
                 pret = curata_pret(item.get("price", "0"))
-                titlu = item.get("title", "")
                 link_brut = item.get("link") or item.get("productLink") or ""
                 if pret > 0:
-                    rezultate.append({
+                    brut.append({
                         "magazin": magazin,
                         "titlu": titlu,
                         "pret": pret,
+                        "poza": item.get("imageUrl", ""),
                         "link": curata_link(link_brut, magazin, titlu)
                     })
     except Exception as e:
         return [{"magazin": "EROARE", "titlu": str(e), "pret": 0.0, "link": "#"}]
-    return sorted(rezultate, key=lambda x: x["pret"])
+
+    # Filtru inteligent anti-accesorii: eliminam ce e sub 25% din pretul median
+    if len(brut) >= 3 and not cauta_accesoriu:
+        preturi_sortate = sorted([x["pret"] for x in brut])
+        median = preturi_sortate[len(preturi_sortate) // 2]
+        brut = [x for x in brut if x["pret"] >= median * 0.25]
+
+    return sorted(brut, key=lambda x: x["pret"])
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)
