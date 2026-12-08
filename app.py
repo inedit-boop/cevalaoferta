@@ -14,16 +14,15 @@ def curata_pret(text):
     except: return 0.0
 
 def curata_link(link, magazin, titlu):
-    # Daca link-ul contine o redirectionare Google (?url=https://...), extragem adresa reala
+    link = str(link or "").strip()
     if "url=" in link:
         parsed = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
-        if "url" in parsed:
+        if "url" in parsed and parsed["url"][0].startswith("http"):
             return parsed["url"][0]
-    # Daca e link intern https://google.com, trimitem cautarea directa pe magazinul respectiv
-    if "google.com" in link or not link.startswith("http"):
-        q_prod = urllib.parse.quote(f"{magazin} {titlu}")
-        return "https" + "://www.google.ro/search?btnI=I&q=" + q_prod
-    return link
+    if link.startswith("http") and "google." not in link:
+        return link
+    q_prod = urllib.parse.quote(f"{magazin} {titlu}")
+    return "https" + "://www.google.ro/search?q=" + q_prod
 
 @app.get("/")
 async def home(): return FileResponse("index.html")
@@ -52,7 +51,7 @@ async def api_cauta(q: str):
                 pret = curata_pret(item.get("price", "0"))
                 magazin = item.get("source", "Magazin")
                 titlu = item.get("title", "")
-                link_brut = item.get("link", "")
+                link_brut = item.get("link") or item.get("productLink") or ""
                 if pret > 0:
                     rezultate.append({
                         "magazin": magazin,
