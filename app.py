@@ -1,4 +1,4 @@
-import re, httpx, urllib.parse
+import re, httpx, urllib.parse, socket, asyncio
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse
 import uvicorn
@@ -6,15 +6,24 @@ import uvicorn
 app = FastAPI()
 SERPER_API_KEY = "b54cb5ddb18f932263fb11b48c9dc75ad030711c"
 
-SITEURI_EXCLUSE = ["olx", "publi24", "okazii", "lajumate", "facebook", "instagram"]
+SITEURI_EXCLUSE = ["olx", "publi24", "okazii", "lajumate", "facebook", "instagram", "tiktok"]
 ACCESORII_EXCLUSE = [
     "husa", "husă", "folie", "carcasa", "carcasă", "cablu", "incarcator", 
     "încărcător", "adaptor", "suport", "curea", "capac", "sticla", "sticlă",
     "protectie", "protecție", "geam", "baterie externa", "acumulator", "casti", "căști"
 ]
 
-# Memorie rapida (cache) ca sa nu consumam credite la click-uri repetate
+# Magazine verificate cu domeniile lor reale
+MAGAZINE_CUNOSCUTE = {
+    "emag": "emag.ro", "altex": "altex.ro", "flanco": "flanco.ro",
+    "pc garage": "pcgarage.ro", "pcgarage": "pcgarage.ro", "vexio": "vexio.ro",
+    "evomag": "evomag.ro", "badabum": "badabum.ro", "cel": "cel.ro",
+    "forit": "forit.ro", "istyle": "istyle.ro", "flip": "flip.ro",
+    "quickmobile": "quickmobile.ro", "itgalaxy": "itgalaxy.ro", "dwyn": "dwyn.ro"
+}
+
 CACHE_LINKURI = {}
+CACHE_DOMENII_VALIDE = {}
 
 def curata_pret(text):
     curat = re.sub(r'[^\d,.]', '', str(text))
@@ -22,6 +31,27 @@ def curata_pret(text):
     elif ',' in curat: curat = curat.replace(',', '.')
     try: return float(curat)
     except: return 0.0
+
+def verifica_dns(domeniu):
+    if domeniu in CACHE_DOMENII_VALIDE:
+        return CACHE_DOMENII_VALIDE[domeniu]
+    try:
+        socket.gethostbyname(domeniu)
+        CACHE_DOMENII_VALIDE[domeniu] = True
+        return True
+    except:
+        CACHE_DOMENII_VALIDE[domeniu] = False
+        return False
+
+def obtine_domeniu(magazin, link_brut):
+    if link_brut.startswith("http") and "google." not in link_brut:
+        return urllib.parse.urlparse(link_brut).netloc.replace("www.", "")
+    m_clean = magazin.lower().strip()
+    if m_clean in MAGAZINE_CUNOSCUTE:
+        return MAGAZINE_CUNOSCUTE[m_clean]
+    if "." in m_clean and " " not in m_clean:
+        return m_clean
+    return None
 
 @app.get("/")
 async def home(): return FileResponse("index.html")
@@ -37,15 +67,10 @@ async def privacy():
     return "<html><body style='font-family:sans-serif;background:#0f172a;color:#fff;padding:20px;'><h1>Politica de Confidentialitate - CevaLaOferta</h1><p>Aplicatia CevaLaOferta nu colecteaza si nu vinde date personale. Lista de favorite este salvata exclusiv local pe telefonul tau.</p><p>Contact: contact.cevalaoferta@gmail.com</p></body></html>"
 
 @app.get("/mergi")
-async def mergi_la_produs(magazin: str, titlu: str):
-    cheie = f"{magazin}:{titlu}"
+async def mergi_la_produs(domeniu: str, titlu: str):
+    cheie = f"{domeniu}:{titlu}"
     if cheie in CACHE_LINKURI:
         return RedirectResponse(url=CACHE_LINKURI[cheie])
-
-    # Cautam link-ul direct al produsului pe site-ul magazinului
-    domeniu = magazin.lower().replace(" ", "")
-    if "." not in domeniu:
-        domeniu += ".ro"
 
     url = "https" + "://" + "google.serper.dev" + "/search"
     payload = {"q": f"site:{domeniu} {titlu}", "gl": "ro", "hl": "ro", "num": 3}
@@ -55,16 +80,14 @@ async def mergi_la_produs(magazin: str, titlu: str):
         async with httpx.AsyncClient() as client:
             r = await client.post(url, json=payload, headers=headers, timeout=8.0)
             data = r.json()
-            rezultate_organice = data.get("organic", [])
-            if rezultate_organice:
-                link_direct = rezultate_organice[0].get("link")
-                if link_direct:
+            for item in data.get("organic", []):
+                link_direct = item.get("link", "")
+                if link_direct.startswith("http") and domeniu in link_direct:
                     CACHE_LINKURI[cheie] = link_direct
                     return RedirectResponse(url=link_direct)
     except:
         pass
 
-    # Fallback: cautare directa pe site-ul magazinului
     q_enc = urllib.parse.quote(titlu)
     return RedirectResponse(url="https" + f"://www.{domeniu}/search/{q_enc}")
 
@@ -82,31 +105,28 @@ async def api_cauta(q: str):
             r = await client.post(url, json=payload, headers=headers, timeout=10.0)
             data = r.json()
             for item in data.get("shopping", []):
-                magazin = item.get("source", "Magazin")
-                titlu = item.get("title", "")
-                titlu_lower = titlu.lower()
-
-                if any(ex in magazin.lower() for ex in SITEURI_EXCLUSE):
+                magazin = item.get("source", "").strip()
+                titlu = item.get("title", "").strip()
+                if not magazin or any(ex in magazin.lower() for ex in SITEURI_EXCLUSE):
                     continue
-                if not cauta_accesoriu and any(acc in titlu_lower for acc in ACCESORII_EXCLUSE):
+                if not cauta_accesoriu and any(acc in titlu.lower() for acc in ACCESORII_EXCLUSE):
                     continue
 
                 pret = curata_pret(item.get("price", "0"))
                 link_brut = str(item.get("link") or "").strip()
+                domeniu = obtine_domeniu(magazin, link_brut)
 
-                # Daca avem link direct curat, il folosim; altfel folosim ruta /mergi
+                # Verificam daca domeniul este valid si exista pe internet inainte de afisare!
+                if not domeniu or not verifica_dns(domeniu):
+                    continue
+
                 if link_brut.startswith("http") and "google." not in link_brut:
                     link_final = link_brut
                 else:
-                    link_final = f"/mergi?magazin={urllib.parse.quote(magazin)}&titlu={urllib.parse.quote(titlu)}"
+                    link_final = f"/mergi?domeniu={urllib.parse.quote(domeniu)}&titlu={urllib.parse.quote(titlu)}"
 
                 if pret > 0:
-                    brut.append({
-                        "magazin": magazin,
-                        "titlu": titlu,
-                        "pret": pret,
-                        "link": link_final
-                    })
+                    brut.append({"magazin": magazin, "titlu": titlu, "pret": pret, "link": link_final})
     except Exception as e:
         return [{"magazin": "EROARE", "titlu": str(e), "pret": 0.0, "link": "#"}]
 
