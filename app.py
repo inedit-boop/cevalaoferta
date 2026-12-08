@@ -1,10 +1,15 @@
-﻿import asyncio, urllib.parse, re
+import asyncio, urllib.parse, re, httpx
+from bs4 import BeautifulSoup
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, FileResponse
-from playwright.async_api import async_playwright
 import uvicorn
 
 app = FastAPI()
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept-Language": "ro-RO,ro;q=0.9,en;q=0.8"
+}
 
 def curata_pret(text):
     curat = re.sub(r'[^\d,.]', '', text)
@@ -13,24 +18,71 @@ def curata_pret(text):
     try: return float(curat)
     except: return 0.0
 
-async def cauta_site(context, nume, url, card_sel, titlu_sel, pret_sel, prefix=""):
-    rezultate = []
-    page = await context.new_page()
+async def cauta_emag(client, q):
+    rez = []
+    url = "https" + "://www.emag.ro/search/" + urllib.parse.quote(q)
     try:
-        await page.goto(url, wait_until="domcontentloaded", timeout=25000)
-        await page.wait_for_selector(card_sel, timeout=8000)
-        for card in (await page.query_selector_all(card_sel))[:4]:
-            t = await card.query_selector(titlu_sel)
-            p = await card.query_selector(pret_sel)
+        r = await client.get(url, timeout=10.0)
+        soup = BeautifulSoup(r.text, "html.parser")
+        for card in soup.select(".card-item")[:5]:
+            t = card.select_one(".card-v2-title")
+            p = card.select_one(".product-new-price")
             if t and p:
-                pret = curata_pret(await p.inner_text())
-                link = await t.get_attribute("href")
-                if link and not link.startswith("http"): link = prefix + link
+                pret = curata_pret(p.get_text())
                 if pret > 0:
-                    rezultate.append({"magazin": nume, "titlu": (await t.inner_text()).strip(), "pret": pret, "link": link})
+                    rez.append({"magazin": "eMAG", "titlu": t.get_text(strip=True), "pret": pret, "link": t.get("href", "")})
     except: pass
-    finally: await page.close()
-    return rezultate
+    return rez
+
+async def cauta_vexio(client, q):
+    rez = []
+    url = "https" + "://www.vexio.ro/cauta/?q=" + urllib.parse.quote(q)
+    try:
+        r = await client.get(url, timeout=10.0)
+        soup = BeautifulSoup(r.text, "html.parser")
+        for card in soup.select("article.product")[:5]:
+            t = card.select_one("h2 a, .name a")
+            p = card.select_one(".price")
+            if t and p:
+                pret = curata_pret(p.get_text())
+                link = t.get("href", "")
+                if link and not link.startswith("http"): link = "https" + "://www.vexio.ro" + link
+                if pret > 0:
+                    rez.append({"magazin": "Vexio", "titlu": t.get_text(strip=True), "pret": pret, "link": link})
+    except: pass
+    return rez
+
+async def cauta_pcgarage(client, q):
+    rez = []
+    url = "https" + "://www.pcgarage.ro/cauta/" + urllib.parse.quote(q)
+    try:
+        r = await client.get(url, timeout=10.0)
+        soup = BeautifulSoup(r.text, "html.parser")
+        for card in soup.select(".product_box")[:5]:
+            t = card.select_one(".product_box_name a")
+            p = card.select_one(".price")
+            if t and p:
+                pret = curata_pret(p.get_text())
+                if pret > 0:
+                    rez.append({"magazin": "PC Garage", "titlu": t.get_text(strip=True), "pret": pret, "link": t.get("href", "")})
+    except: pass
+    return rez
+
+async def cauta_flanco(client, q):
+    rez = []
+    url = "https" + "://www.flanco.ro/catalogsearch/result/?q=" + urllib.parse.quote(q)
+    try:
+        r = await client.get(url, timeout=10.0)
+        soup = BeautifulSoup(r.text, "html.parser")
+        for card in soup.select(".product-item")[:5]:
+            t = card.select_one(".product-item-link")
+            p = card.select_one(".price")
+            if t and p:
+                pret = curata_pret(p.get_text())
+                if pret > 0:
+                    rez.append({"magazin": "Flanco", "titlu": t.get_text(strip=True), "pret": pret, "link": t.get("href", "")})
+    except: pass
+    return rez
 
 @app.get("/")
 async def home(): return FileResponse("index.html")
@@ -47,18 +99,13 @@ async def privacy():
 
 @app.get("/api/cauta")
 async def api_cauta(q: str):
-    eq = urllib.parse.quote(q)
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True, args=["--disable-blink-features=AutomationControlled"])
-        ctx = await browser.new_context(user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36")
+    async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True) as client:
         rez = await asyncio.gather(
-            cauta_site(ctx, "eMAG", "https" + "://www.emag.ro/search/" + eq, ".card-item", ".card-v2-title", ".product-new-price"),
-            cauta_site(ctx, "PC Garage", "https" + "://www.pcgarage.ro/cauta/" + eq, ".product_box", ".product_box_name a", ".price"),
-            cauta_site(ctx, "Vexio", "https" + "://www.vexio.ro/cauta/?q=" + eq, "article.product", "h2 a, .name a", ".price", "https" + "://www.vexio.ro"),
-            cauta_site(ctx, "Altex", "https" + "://altex.ro/cauta/?q=" + eq, "li.Products-item", "a.Product-name", ".Price-int", "https" + "://altex.ro"),
-            cauta_site(ctx, "Flanco", "https" + "://www.flanco.ro/catalogsearch/result/?q=" + eq, ".product-item", ".product-item-link", ".price")
+            cauta_emag(client, q),
+            cauta_vexio(client, q),
+            cauta_pcgarage(client, q),
+            cauta_flanco(client, q)
         )
-        await browser.close()
     return sorted([i for sub in rez for i in sub], key=lambda x: x["pret"])
 
 if __name__ == "__main__":
