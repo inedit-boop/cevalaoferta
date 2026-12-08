@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="manifest" href="/manifest.json">
+    <title>CevaLaOfertă</title>
+    <style>
+        body { font-family: sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 16px; }
+        h1 { font-size: 22px; text-align: center; color: #38bdf8; }
+        .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+        .tab { flex: 1; padding: 10px; text-align: center; background: #1e293b; border-radius: 10px; font-weight: bold; cursor: pointer; color: #94a3b8; }
+        .tab.active { background: #38bdf8; color: #0f172a; }
+        .search-box { display: flex; gap: 8px; margin-bottom: 20px; }
+        input { flex: 1; padding: 14px; border-radius: 12px; border: none; font-size: 16px; background: #1e293b; color: white; }
+        .btn-search { padding: 14px 20px; border-radius: 12px; border: none; background: #38bdf8; color: #0f172a; font-weight: bold; font-size: 16px; cursor: pointer; }
+        .card { background: #1e293b; padding: 14px; border-radius: 12px; margin-bottom: 12px; border-left: 4px solid #38bdf8; }
+        .top-row { display: flex; justify-content: space-between; margin-bottom: 6px; }
+        .badge { background: #334155; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: bold; color: #38bdf8; }
+        .price { font-size: 20px; font-weight: bold; color: #4ade80; }
+        .title { font-size: 14px; color: #cbd5e1; margin-bottom: 10px; }
+        .actions { display: flex; justify-content: space-between; }
+        .btn-link { background: #334155; color: white; padding: 8px 14px; border-radius: 8px; text-decoration: none; font-size: 13px; }
+        .btn-fav { background: transparent; border: 1px solid #f43f5e; color: #f43f5e; padding: 8px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <h1>🏷️ CevaLaOfertă</h1>
+    <div class="tabs">
+        <div class="tab active" id="tab-cauta" onclick="schimbaTab('cauta')">🔍 Caută</div>
+        <div class="tab" id="tab-fav" onclick="schimbaTab('fav')">❤️ Favorite (<span id="fav-count">0</span>)</div>
+    </div>
+    <div id="view-cauta">
+        <div class="search-box">
+            <input type="text" id="q" placeholder="Ex: Honor Magic 6, RTX 4060..." onkeypress="if(event.key==='Enter') cauta()">
+            <button class="btn-search" onclick="cauta()">Caută</button>
+        </div>
+        <div id="loader" style="display:none;text-align:center;color:#94a3b8;padding:20px;">🔍 Scanez magazinele... (5-10 sec)</div>
+        <div id="rezultate"></div>
+    </div>
+    <div id="view-fav" style="display:none;"><div id="lista-fav"></div></div>
+    <script>
+        if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js'); }
+        let favorite = JSON.parse(localStorage.getItem('fav_oferte') || '[]');
+        document.getElementById('fav-count').innerText = favorite.length;
+        function schimbaTab(tab) {
+            document.getElementById('view-cauta').style.display = tab === 'cauta' ? 'block' : 'none';
+            document.getElementById('view-fav').style.display = tab === 'fav' ? 'block' : 'none';
+            document.getElementById('tab-cauta').classList.toggle('active', tab === 'cauta');
+            document.getElementById('tab-fav').classList.toggle('active', tab === 'fav');
+            if(tab === 'fav') randeazaFavorite();
+        }
+        function adaugaFav(itemStr) {
+            const item = JSON.parse(decodeURIComponent(itemStr));
+            if(!favorite.some(f => f.link === item.link)) {
+                favorite.push(item);
+                localStorage.setItem('fav_oferte', JSON.stringify(favorite));
+                document.getElementById('fav-count').innerText = favorite.length;
+                alert('Salvat la Favorite!');
+            }
+        }
+        function stergeFav(idx) {
+            favorite.splice(idx, 1);
+            localStorage.setItem('fav_oferte', JSON.stringify(favorite));
+            document.getElementById('fav-count').innerText = favorite.length;
+            randeazaFavorite();
+        }
+        function randeazaFavorite() {
+            const c = document.getElementById('lista-fav');
+            c.innerHTML = favorite.length ? '' : '<p style="text-align:center;color:#94a3b8;">Niciun produs salvat.</p>';
+            favorite.forEach((item, idx) => {
+                c.innerHTML += `<div class="card"><div class="top-row"><span class="badge">${item.magazin}</span><span class="price">${item.pret.toFixed(2)} RON</span></div><div class="title">${item.titlu}</div><div class="actions"><a href="${item.link}" target="_blank" class="btn-link">Vezi oferta ↗</a><button class="btn-fav" onclick="stergeFav(${idx})">🗑️ Șterge</button></div></div>`;
+            });
+        }
+        async function cauta() {
+            const q = document.getElementById('q').value.trim();
+            if(!q) return;
+            document.getElementById('loader').style.display = 'block';
+            document.getElementById('rezultate').innerHTML = '';
+            const res = await fetch('/api/cauta?q=' + encodeURIComponent(q));
+            const data = await res.json();
+            document.getElementById('loader').style.display = 'none';
+            const c = document.getElementById('rezultate');
+            if(!data.length) { c.innerHTML = '<p style="text-align:center;color:#94a3b8;">Nu am găsit oferte.</p>'; return; }
+            data.forEach(item => {
+                const enc = encodeURIComponent(JSON.stringify(item));
+                c.innerHTML += `<div class="card"><div class="top-row"><span class="badge">${item.magazin}</span><span class="price">${item.pret.toFixed(2)} RON</span></div><div class="title">${item.titlu}</div><div class="actions"><a href="${item.link}" target="_blank" class="btn-link">Vezi oferta ↗</a><button class="btn-fav" onclick="adaugaFav('${enc}')">❤️ Salvează</button></div></div>`;
+            });
+        }
+    </script>
+</body>
+</html>
