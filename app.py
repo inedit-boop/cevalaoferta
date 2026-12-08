@@ -1,4 +1,4 @@
-import urllib.parse, re, httpx
+import re, httpx
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, FileResponse
 import uvicorn
@@ -28,7 +28,7 @@ async def privacy():
 
 @app.get("/api/cauta")
 async def api_cauta(q: str):
-    url = "https://serper.dev"
+    url = "https" + "://" + "google.serper.dev" + "/shopping"
     payload = {"q": q, "gl": "ro", "hl": "ro", "num": 20}
     headers = {"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
     rezultate = []
@@ -46,7 +46,7 @@ async def api_cauta(q: str):
                         "link": item.get("link", "")
                     })
     except Exception as e:
-        print("Eroare:", e)
+        return [{"magazin": "EROARE", "titlu": str(e), "pret": 0.0, "link": "#"}]
     return sorted(rezultate, key=lambda x: x["pret"])
 
 if __name__ == "__main__":
