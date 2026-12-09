@@ -60,6 +60,10 @@ async def home(): return FileResponse("index.html")
 async def get_manifest(): return FileResponse("manifest.json")
 
 @app.get("/sw.js")
+@app.get("/.well-known/assetlinks.json")
+async def get_assetlinks():
+    return FileResponse("assetlinks.json", media_type="application/json")
+
 async def get_sw(): return FileResponse("sw.js", media_type="application/javascript")
 @app.get("/icon.png")
 async def get_icon():
