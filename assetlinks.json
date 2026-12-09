@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.onrender.cevalaoferta.twa",
+        "sha256_cert_fingerprints": ["66:65:16:FF:68:70:FF:25:6A:77:B2:89:10:43:EF:3B:CC:0C:10:C8:21:E5:76:56:6C:27:E6:59:9C:A7:C8:3F"]
+      }
+    }]
