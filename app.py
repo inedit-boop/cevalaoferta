@@ -1,6 +1,6 @@
 import re, httpx, urllib.parse, socket, asyncio
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, Response
 import uvicorn
 
 app = FastAPI()
@@ -134,6 +134,7 @@ async def api_cauta(q: str):
         preturi_sortate = sorted([x["pret"] for x in brut])
         median = preturi_sortate[len(preturi_sortate) // 2]
         brut = [x for x in brut if x["pret"] >= median * 0.25]
+        
 
     return sorted(brut, key=lambda x: x["pret"])
 
