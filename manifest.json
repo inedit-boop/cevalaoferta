@@ -1,1 +1,23 @@
-﻿{"name":"CevaLaOferta","short_name":"CevaLaOferta","start_url":"/","display":"standalone","background_color":"#0f172a","theme_color":"#0f172a"}
+{
+  "name": "CevaLaOferta - Comparator Preturi",
+  "short_name": "CevaLaOferta",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "description": "Compara rapid preturile la electronice din magazinele online din Romania si gaseste cele mai bune oferte.",
+  "icons": [
+    {
+      "src": "https://flaticon.com",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://flaticon.com",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
