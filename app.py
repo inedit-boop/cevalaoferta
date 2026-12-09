@@ -61,6 +61,23 @@ async def get_manifest(): return FileResponse("manifest.json")
 
 @app.get("/sw.js")
 async def get_sw(): return FileResponse("sw.js", media_type="application/javascript")
+@app.get("/icon.png")
+async def get_icon():
+    import zlib, struct
+    w, h = 512, 512
+    # Fundal #0f172a (R:15, G:23, B:42) si patrat central #38bdf8 (R:56, G:189, B:248)
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            if 128 <= x <= 384 and 128 <= y <= 384:
+                raw.extend([56, 189, 248, 255])
+            else:
+                raw.extend([15, 23, 42, 255])
+    def chunk(tag, data):
+        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(bytes(raw))) + chunk(b'IEND', b'')
+    return Response(content=png, media_type="image/png")
 
 @app.get("/privacy", response_class=HTMLResponse)
 async def privacy():
